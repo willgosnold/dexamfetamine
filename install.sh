@@ -30,6 +30,9 @@ chown "$SUDO_USER" "$dir/slack-webhook" "$dir/settings.conf"
 chmod 600 "$dir/slack-webhook"
 chmod 644 "$dir/settings.conf"
 
+install -d -m 755 /usr/local/bin
+install -o root -g wheel -m 755 "$src/dexamfetamine" /usr/local/bin/dexamfetamine
+
 # Remove the first version, which was called stay-awake.
 rm -rf "$old"
 rm -f /Library/LaunchDaemons/com.local.stay-awake.plist /var/log/stay-awake.log

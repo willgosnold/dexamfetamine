@@ -43,6 +43,20 @@ Click the pill icon, then **Set up…** next to Slack, and follow the steps ther
 
 Some workspaces need an admin to approve the app first. Treat the webhook URL like a password: anyone who has it can post to that channel.
 
+## Command line and coding agents
+
+Everything in the menu can also be done with `dexamfetamine`, so an agent can change settings for you:
+
+```
+dexamfetamine status
+dexamfetamine set lid-closed-minutes 60
+dexamfetamine help
+```
+
+`dexamfetamine help` explains every setting, with examples and things to watch out for, so an agent needs no other context. `status --json` gives machine-readable output. If a change would put the Mac to sleep straight away with the lid closed, it's refused unless you add `--force`, so an agent you're using remotely doesn't cut you off by accident.
+
+To let agents find it on their own, add the skill in `skills/dexamfetamine`, for example with the [`skills` CLI](https://github.com/vercel-labs/skills): `npx skills add willgosnold/dexamfetamine -g`. Then you can just ask one to keep your Mac awake for an hour.
+
 ## Uninstall
 
 From the project folder, run `sudo ./uninstall.sh`. This removes everything and restores normal sleep.
@@ -50,10 +64,10 @@ From the project folder, run `sudo ./uninstall.sh`. This removes everything and 
 ## How it works
 
 - `dexamfetamine.sh` runs as root from launchd. Every 5 seconds it checks power, lid and battery, and sets `pmset disablesleep`. Apple doesn't document that setting, so a macOS update could break it.
-- `app/` is the menu bar app. It edits `settings.conf` in `/Library/Application Support/dexamfetamine`, which the service parses but never executes. The Slack webhook is stored there too, not in this repository.
+- `app/` is the menu bar app and `dexamfetamine` is the command line tool. Both edit `settings.conf` in `/Library/Application Support/dexamfetamine`, which the service parses but never executes. The Slack webhook is stored there too, not in this repository.
 - When the lid closes, the service turns the display off, which locks the Mac if it's set to require a password immediately. It skips this when an external display is connected.
 
-Log: `/var/log/dexamfetamine.log`. Tests: `./test.sh` simulates each rule without changing any settings.
+Log: `/var/log/dexamfetamine.log`. Tests: `./test.sh` (the rules) and `./test-cli.sh` (the command line tool) don't change any real settings.
 
 ## Licence
 

@@ -1,0 +1,300 @@
+#!/bin/bash
+# Command line control for dexamfetamine. Run "dexamfetamine help".
+# Shares its defaults, limits and rules with the background service's script.
+LIB=${DEXAMFETAMINE_LIB:-/Library/Application Support/dexamfetamine/dexamfetamine.sh}
+APP=/Applications/Dexamfetamine.app
+[ -r "$LIB" ] || { echo "dexamfetamine isn't installed: $LIB is missing." >&2; exit 1; }
+# shellcheck source=dexamfetamine.sh
+source "$LIB"
+
+die() { echo "error: $*" >&2; exit 1; }
+usage_error() { echo "error: $*" >&2; echo 'Run "dexamfetamine help" for usage.' >&2; exit 2; }
+
+NAMES="enabled plugged-in lid-open lid-closed lid-closed-minutes slack-alert slack-alert-percent low-battery-sleep low-battery-percent"
+
+# Prints the settings file key for a CLI name.
+key_for() {
+  case "$1" in
+    enabled) echo enabled ;;
+    plugged-in) echo ac_awake ;;
+    lid-open) echo open_awake ;;
+    lid-closed) echo lid_awake ;;
+    lid-closed-minutes) echo lid_minutes ;;
+    slack-alert) echo warn ;;
+    slack-alert-percent) echo warn_pct ;;
+    low-battery-sleep) echo low_sleep ;;
+    low-battery-percent) echo sleep_pct ;;
+    *) return 1 ;;
+  esac
+}
+
+is_switch() { [ "$(setting_range "$1")" = "0 1" ]; }
+
+# Prints a setting's value as a person would write it.
+show() {
+  local key
+  key=$(key_for "$1")
+  if is_switch "$key"; then
+    if [ "${!key}" = 1 ]; then echo on; else echo off; fi
+  else
+    echo "${!key}"
+  fi
+}
+
+help() {
+  cat <<'EOF'
+dexamfetamine: controls when this Mac is allowed to sleep.
+
+A background service keeps the Mac awake according to the settings below, so
+that work (such as coding agents controlled from a phone) can continue. The
+screen still turns off and locks as normal. The menu bar app and this command
+edit the same settings. No password or sudo is needed.
+
+USAGE
+  dexamfetamine status [--json]       What it's doing now, and every setting
+  dexamfetamine get <setting>         Print one value
+  dexamfetamine set <setting> <value> [<setting> <value> ...] [--force]
+  dexamfetamine on | off [--force]    Turn everything on, or back to normal sleep
+  dexamfetamine reset [--force]       Restore every default
+  dexamfetamine slack status          Whether a Slack webhook is saved
+  dexamfetamine slack test            Send a test message
+  dexamfetamine slack set             Save a webhook URL, read from stdin
+  dexamfetamine login [on|off]        Show or set opening the menu app at login
+  dexamfetamine menu show | hide      Show or hide the menu bar icon
+  dexamfetamine log [lines]           Recent activity (default 20 lines)
+
+SETTINGS (default)
+  enabled              on|off  (on)   Master switch
+  plugged-in           on|off  (on)   Stay awake on power, lid open or closed
+  lid-open             on|off  (on)   Stay awake on battery with the lid open
+  lid-closed           on|off  (on)   Stay awake on battery with the lid closed,
+                                      for lid-closed-minutes, then sleep
+  lid-closed-minutes   1-1440  (10)   Counted from when it's unplugged and closed
+  slack-alert          on|off  (on)   Send one Slack message per battery discharge
+  slack-alert-percent  5-95    (20)   Battery level that sends it
+  low-battery-sleep    on|off  (on)   Allow sleep on low battery; overrides the
+                                      stay-awake settings
+  low-battery-percent  5-95    (15)   Sleep is allowed below this level
+
+EXAMPLES
+  "Keep going for an hour with the lid shut"
+      dexamfetamine set lid-closed-minutes 60
+  "Warn me at 30% and don't sleep until 10%"
+      dexamfetamine set slack-alert-percent 30 low-battery-percent 10
+  "Let my Mac sleep normally"
+      dexamfetamine off
+
+GOOD TO KNOW
+  - Run "status" first. Changes are permanent until changed back, so for a
+    temporary request note the old value and restore it, or tell the user.
+  - The user may be reaching this Mac remotely. If a change would put it to sleep
+    straight away with the lid closed, it's refused unless you add --force. Ask
+    the user first: they'd lose their connection until the lid is opened.
+  - Changes take effect within about 5 seconds.
+  - These can't be turned off: closing the lid turns off the screen, which locks
+    the Mac (unless an external display is connected), and on battery the Mac may
+    always sleep below 5%.
+  - Keep the Slack alert above the low battery level, or the Mac may sleep first.
+  - The Slack webhook URL is a secret. It's never printed. To save one the user
+    has copied: pbpaste | dexamfetamine slack set
+  - Exit codes: 0 done, 1 failed or refused, 2 wrong usage.
+EOF
+}
+
+# Prints one field from the service's status file, or fails if it's stale.
+service_field() {
+  local time
+  time=$(sed -n 's/^time=//p' "$STATUS_FILE" 2>/dev/null)
+  [ -n "$time" ] && [ $(($(now) - time)) -lt 150 ] || return 1
+  sed -n "s/^$1=//p" "$STATUS_FILE"
+}
+
+explain() {
+  case "$1" in
+    ac) echo "plugged in" ;;
+    open) echo "on battery, lid open" ;;
+    in_use) echo "on battery, screen on" ;;
+    closed) echo "on battery, lid closed, timer running" ;;
+    closed_done) echo "on battery, lid closed, timer finished" ;;
+    closed_off) echo "on battery, lid closed, lid-closed is off" ;;
+    open_off) echo "on battery, lid-open is off" ;;
+    ac_off) echo "plugged in, plugged-in is off" ;;
+    low) echo "battery is low" ;;
+    off) echo "switched off" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+has_webhook() { [ -s "$WEBHOOK_FILE" ]; }
+
+status() {
+  local name running=true want power battery lid reason since left=""
+  want=$(service_field want) || running=false
+  if [ "$running" = true ]; then
+    reason=$(service_field reason)
+    power=$(service_field power)
+    battery=$(service_field battery)
+    lid=$(service_field lid)
+    since=$(service_field closed_since)
+    if [ "$reason" = closed ]; then
+      left=$((since + lid_minutes * 60 - $(now)))
+      [ "$left" -ge 0 ] || left=0
+    fi
+  fi
+
+  if [ "$1" = --json ]; then
+    printf '{"service_running":%s' "$running"
+    if [ "$running" = true ]; then
+      printf ',"staying_awake":%s,"reason":"%s","power":"%s","battery_percent":%s,"lid":"%s","seconds_until_sleep":%s' \
+        "$([ "$want" = 1 ] && echo true || echo false)" "$(explain "$reason")" \
+        "$power" "$battery" "$lid" "${left:-null}"
+    fi
+    printf ',"slack_webhook_saved":%s,"settings":{' "$(has_webhook && echo true || echo false)"
+    local sep="" value
+    for name in $NAMES; do
+      value=$(show "$name")
+      case "$value" in on) value=true ;; off) value=false ;; esac
+      printf '%s"%s":%s' "$sep" "$name" "$value"
+      sep=,
+    done
+    printf '}}\n'
+    return
+  fi
+
+  if [ "$running" = false ]; then
+    echo "The background service isn't running, so settings have no effect. Run install.sh again."
+  else
+    if [ "$want" = 1 ]; then echo "Staying awake: $(explain "$reason")"
+    else echo "Allowed to sleep: $(explain "$reason")"; fi
+    if [ -n "$left" ]; then printf 'Time left:     %d:%02d\n' $((left / 60)) $((left % 60)); fi
+    echo "Power:         $power, $battery%"
+    echo "Lid:           $lid"
+  fi
+  echo "Slack webhook: $(has_webhook && echo saved || echo 'not set up')"
+  echo
+  for name in $NAMES; do printf '%-20s %s\n' "$name" "$(show "$name")"; done
+}
+
+# True if the settings now loaded would put a closed Mac to sleep that the
+# settings in the file would keep awake.
+would_sleep_now() {
+  local want reason closed_since power pct lid display before
+  read_state || return 1
+  [ "$lid" = closed ] || return 1
+  closed_since=$(service_field closed_since) || closed_since=""
+  [ "$closed_since" != 0 ] || closed_since=""
+  decide "$(now)"
+  [ "$want" = 0 ] || return 1
+  before=$(default_settings; load_settings; decide "$(now)"; echo "$want")
+  [ "$before" = 1 ] && ! has_external_display
+}
+
+# Checks and saves the settings now loaded. $1 is 1 to skip the sleep check.
+save() {
+  if [ "$1" != 1 ] && would_sleep_now; then
+    die "this would put the Mac to sleep straight away, because the lid is closed. Anyone connected remotely would be cut off until it's opened. Nothing was changed. If the user is sure, run it again with --force."
+  fi
+  printf 'enabled=%s\nac_awake=%s\nopen_awake=%s\nlid_awake=%s\nlid_minutes=%s\nwarn=%s\nwarn_pct=%s\nlow_sleep=%s\nsleep_pct=%s\n' \
+    "$enabled" "$ac_awake" "$open_awake" "$lid_awake" "$lid_minutes" \
+    "$warn" "$warn_pct" "$low_sleep" "$sleep_pct" 2>/dev/null > "$SETTINGS_FILE" ||
+    die "couldn't write $SETTINGS_FILE. Run this as the user who installed it, or run install.sh again."
+  if [ "$warn" = 1 ] && [ "$low_sleep" = 1 ] && [ "$warn_pct" -lt "$sleep_pct" ]; then
+    echo "note: the Mac may be asleep before it reaches the Slack alert level." >&2
+  fi
+  if [ "$enabled" = 0 ]; then echo "note: enabled is off, so the other settings have no effect." >&2; fi
+  service_field want >/dev/null ||
+    echo "warning: the background service isn't running, so this has no effect yet." >&2
+}
+
+set_values() {
+  local force=0 args=() arg name value key range changed=""
+  for arg in "$@"; do
+    if [ "$arg" = --force ]; then force=1; else args+=("$arg"); fi
+  done
+  [ "${#args[@]}" -gt 0 ] || usage_error "set needs a setting and a value."
+  [ $((${#args[@]} % 2)) = 0 ] || usage_error "every setting needs a value."
+  set -- "${args[@]}"
+  while [ $# -gt 0 ]; do
+    name=$1; value=$2; shift 2
+    key=$(key_for "$name") || usage_error "unknown setting \"$name\". Settings: $NAMES"
+    range=$(setting_range "$key")
+    if is_switch "$key"; then
+      case "$value" in
+        on) value=1 ;;
+        off) value=0 ;;
+        *) usage_error "$name must be on or off, not \"$value\"." ;;
+      esac
+    else
+      in_range "$value" $range || usage_error "$name must be a whole number from ${range% *} to ${range#* }, not \"$value\"."
+    fi
+    changed="$changed$name: $(show "$name")"
+    printf -v "$key" '%s' "$value"
+    changed="$changed -> $(show "$name")"$'\n'
+  done
+  save "$force"
+  printf '%s' "$changed"
+}
+
+slack() {
+  case "$1" in
+    status) if has_webhook; then echo "saved"; else echo "not set up"; fi ;;
+    test)
+      has_webhook || die "no Slack webhook is saved. See: dexamfetamine help"
+      send_slack "Test from Dexamfetamine: battery messages will arrive here." ||
+        die "Slack didn't accept the message."
+      echo "Test message sent." ;;
+    set)
+      [ $# = 1 ] || usage_error "don't put the URL on the command line, where it can be logged. Use: pbpaste | dexamfetamine slack set"
+      [ ! -t 0 ] || echo "Paste the webhook URL and press Return:" >&2
+      local url
+      read -r url || [ -n "$url" ] || die "nothing was given on stdin. Nothing was changed."
+      url=$(printf '%s' "$url" | tr -d '[:space:]')
+      valid_webhook "$url" || die "that isn't a Slack webhook URL (https://hooks.slack.com/...). Nothing was changed."
+      printf '%s' "$url" 2>/dev/null > "$WEBHOOK_FILE" || die "couldn't save the webhook. Run install.sh again."
+      echo "Saved. Check it with: dexamfetamine slack test" ;;
+    *) usage_error "slack needs status, test or set." ;;
+  esac
+}
+
+main() {
+  local command=${1:-help}
+  [ $# = 0 ] || shift
+  case "$command" in
+    help|--help|-h) help; return ;;
+  esac
+  case "${1:-}" in help|--help|-h) help; return ;; esac
+  load_settings
+  case "$command" in
+    status)
+      case "${1:-}" in ""|--json) status "${1:-}" ;; *) usage_error "unknown option \"$1\"." ;; esac ;;
+    get)
+      [ $# = 1 ] || usage_error "get needs one setting."
+      key_for "$1" >/dev/null || usage_error "unknown setting \"$1\". Settings: $NAMES"
+      show "$1" ;;
+    set) set_values "$@" ;;
+    on|off) set_values enabled "$command" "$@" ;;
+    reset)
+      case "${1:-}" in ""|--force) ;; *) usage_error "unknown option \"$1\"." ;; esac
+      default_settings
+      save "$([ "${1:-}" = --force ] && echo 1)"
+      echo "Every setting is back to its default." ;;
+    slack) slack "$@" ;;
+    login)
+      case "${1:-status}" in
+        on|off|status) "$APP/Contents/MacOS/Dexamfetamine" --login "${1:-status}" ;;
+        *) usage_error "login takes on or off." ;;
+      esac ;;
+    menu)
+      case "${1:-}" in
+        show) open "$APP" && echo "Menu bar icon shown." ;;
+        hide) pkill -x Dexamfetamine; echo "Menu bar icon hidden. The settings still apply." ;;
+        *) usage_error "menu needs show or hide." ;;
+      esac ;;
+    log)
+      [[ "${1:-20}" =~ ^[0-9]+$ ]] || usage_error "log takes a number of lines."
+      tail -n "${1:-20}" /var/log/dexamfetamine.log ;;
+    *) usage_error "unknown command \"$command\"." ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

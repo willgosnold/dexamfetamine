@@ -12,15 +12,30 @@ POLL=5          # seconds between checks
 FLOOR_PCT=5     # below this, sleep is always allowed on battery
 
 # Settings. Switches are 0 or 1.
-enabled=1       # everything
-ac_awake=1      # stay awake when plugged in
-open_awake=1    # stay awake unplugged with the lid open
-lid_awake=1     # stay awake unplugged with the lid closed, for lid_minutes
-lid_minutes=10
-warn=1          # Slack message at or below warn_pct
-warn_pct=20
-low_sleep=1     # allow sleep below sleep_pct
-sleep_pct=15
+default_settings() {
+  enabled=1       # everything
+  ac_awake=1      # stay awake when plugged in
+  open_awake=1    # stay awake unplugged with the lid open
+  lid_awake=1     # stay awake unplugged with the lid closed, for lid_minutes
+  lid_minutes=10
+  warn=1          # Slack message at or below warn_pct
+  warn_pct=20
+  low_sleep=1     # allow sleep below sleep_pct
+  sleep_pct=15
+}
+default_settings
+
+# Prints a setting's lowest and highest value. Fails if there's no such setting.
+setting_range() {
+  case "$1" in
+    enabled|ac_awake|open_awake|lid_awake|warn|low_sleep) echo "0 1" ;;
+    lid_minutes) echo "1 1440" ;;
+    warn_pct|sleep_pct) echo "5 95" ;;
+    *) return 1 ;;
+  esac
+}
+
+in_range() { [[ "$1" =~ ^(0|[1-9][0-9]{0,3})$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
 
 closed_since="" # when the Mac became both unplugged and closed
 warned=0        # already notified during this discharge
@@ -37,19 +52,12 @@ now() { date +%s; }
 # The settings file is user-writable and this runs as root, so it is parsed,
 # never executed. Anything unknown or out of range is ignored.
 load_settings() {
-  local key value min max
+  local key value range
   [ -r "$SETTINGS_FILE" ] || return 0
   while IFS='=' read -r key value; do
-    case "$key" in
-      enabled|ac_awake|open_awake|lid_awake|warn|low_sleep) min=0; max=1 ;;
-      lid_minutes) min=1; max=1440 ;;
-      warn_pct|sleep_pct) min=5; max=95 ;;
-      *) continue ;;
-    esac
-    [[ "$value" =~ ^(0|[1-9][0-9]{0,3})$ ]] || continue
-    if [ "$value" -ge "$min" ] && [ "$value" -le "$max" ]; then
-      printf -v "$key" '%s' "$value"
-    fi
+    range=$(setting_range "$key") || continue
+    # shellcheck disable=SC2086
+    if in_range "$value" $range; then printf -v "$key" '%s' "$value"; fi
   done < "$SETTINGS_FILE"
 }
 
@@ -91,15 +99,21 @@ has_external_display() {
   [ "$total" -gt "$internal" ]
 }
 
-notify() {
+valid_webhook() { [[ "$1" =~ ^https://hooks\.slack\.com/[A-Za-z0-9/_-]+$ ]]; }
+
+# Sends $1 to the saved webhook. Fails if it can't.
+send_slack() {
   local url
   url=$(head -c 500 "$WEBHOOK_FILE" 2>/dev/null | tr -d '[:space:]')
-  [ -n "$url" ] || { log "no Slack webhook set"; return 0; }
-  [[ "$url" =~ ^https://hooks\.slack\.com/[A-Za-z0-9/_-]+$ ]] ||
-    { log "Slack webhook is not valid"; return 0; }
+  valid_webhook "$url" || return 1
   # The URL is a secret, so it goes in on stdin rather than the command line.
   printf 'url = "%s"\n' "$url" | curl -q -fsS --max-time 10 -K - \
     -H 'Content-Type: application/json' --data "{\"text\":\"$1\"}" >/dev/null
+}
+
+notify() {
+  [ -s "$WEBHOOK_FILE" ] || { log "no Slack webhook set"; return 0; }
+  send_slack "$1"
 }
 
 write_status() {

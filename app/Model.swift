@@ -86,7 +86,7 @@ struct Status {
 
 @MainActor
 final class Model: ObservableObject {
-    @Published var settings: Settings { didSet { if settings != oldValue { save() } } }
+    @Published var settings: Settings { didSet { if settings != oldValue && !loading { save() } } }
     @Published var status: Status?
     @Published var hasWebhook = false
     @Published var opensAtLogin = false
@@ -96,6 +96,7 @@ final class Model: ObservableObject {
     private let webhookPath = supportDir + "/slack-webhook"
     private let statusPath = supportDir + "/status"
     private var timer: Timer?
+    private var loading = false
 
     init() {
         settings = Settings(text: (try? String(contentsOfFile: settingsPath, encoding: .utf8)) ?? "")
@@ -106,6 +107,7 @@ final class Model: ObservableObject {
     }
 
     func refresh() {
+        loadSettings()
         let text = (try? String(contentsOfFile: statusPath, encoding: .utf8)) ?? ""
         status = Status(text: text, now: Int(Date().timeIntervalSince1970))
         hasWebhook = !webhook.isEmpty
@@ -115,6 +117,16 @@ final class Model: ObservableObject {
     private var webhook: String {
         ((try? String(contentsOfFile: webhookPath, encoding: .utf8)) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // Picks up changes made with the command line tool.
+    private func loadSettings() {
+        guard let text = try? String(contentsOfFile: settingsPath, encoding: .utf8), !text.isEmpty else { return }
+        let saved = Settings(text: text)
+        guard saved != settings else { return }
+        loading = true
+        settings = saved
+        loading = false
     }
 
     // Written in place: the folder belongs to root, only the files are ours.
