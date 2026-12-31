@@ -4,6 +4,9 @@ import SwiftUI
 
 let supportDir = "/Library/Application Support/dexamfetamine"
 
+// Opens Slack's "create app" page with the name and description filled in.
+let slackAppLink = URL(string: "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Dexamfetamine%22%2C%22description%22%3A%22Tells%20you%20when%20your%20Mac%27s%20battery%20is%20low%22%7D%7D")!
+
 struct Settings: Equatable {
     var enabled = true
     var acAwake = true
@@ -152,33 +155,55 @@ final class Model: ObservableObject {
         refresh()
     }
 
-    func editWebhook() {
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.placeholderString = "https://hooks.slack.com/services/..."
+    func webhookAlert() -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "Slack webhook"
-        alert.informativeText = hasWebhook
-            ? "One is already saved. Paste a new URL to replace it."
-            : "Paste the webhook URL for the channel or person to message."
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
+        alert.messageText = hasWebhook ? "Change where Slack messages go" : "Set up Slack messages"
+        alert.informativeText = """
+            1. Click Open Slack. Pick your workspace, then Next and Create.
+            2. In the sidebar, open Incoming Webhooks and switch it on.
+            3. Click Add New Webhook and choose where messages should go.
+            4. Copy the webhook URL, come back here and click Paste and Save.
+
+            Some workspaces need an admin to approve the app first.
+            """
+        alert.addButton(withTitle: "Open Slack")
+        alert.addButton(withTitle: "Paste and Save")
         alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let url = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard url.range(of: #"^https://hooks\.slack\.com/[A-Za-z0-9/_-]+$"#, options: .regularExpression) != nil
-        else {
-            message = "That isn't a Slack webhook URL, so nothing changed."
-            return
+        return alert
+    }
+
+    func editWebhook() {
+        let alert = webhookAlert()
+        while true {
+            NSApp.activate(ignoringOtherApps: true)
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                NSWorkspace.shared.open(slackAppLink)  // The steps stay on screen.
+            case .alertSecondButtonReturn:
+                if saveWebhook(NSPasteboard.general.string(forType: .string) ?? "") { return }
+                alert.informativeText = """
+                    The clipboard doesn't have a Slack webhook URL. It should start with \
+                    https://hooks.slack.com/. Copy it from the Incoming Webhooks page and try again.
+                    """
+            default:
+                return
+            }
         }
+    }
+
+    /// Returns false if the text isn't a webhook URL.
+    private func saveWebhook(_ text: String) -> Bool {
+        let url = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard url.range(of: #"^https://hooks\.slack\.com/[A-Za-z0-9/_-]+$"#, options: .regularExpression) != nil
+        else { return false }
         do {
             try url.write(toFile: webhookPath, atomically: false, encoding: .utf8)
-            message = "Slack webhook saved."
+            refresh()
+            sendTest()
         } catch {
             message = "Couldn't save the webhook. Run install.sh again."
         }
-        refresh()
+        return true
     }
 
     func sendTest() {
@@ -190,7 +215,7 @@ final class Model: ObservableObject {
         message = "Sending…"
         Task {
             let response = try? await URLSession.shared.data(for: request).1 as? HTTPURLResponse
-            message = response?.statusCode == 200 ? "Test message sent." : "Slack didn't accept the message."
+            message = response?.statusCode == 200 ? "Test message sent. Check Slack." : "Slack didn't accept the message."
         }
     }
 }
