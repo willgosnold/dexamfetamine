@@ -32,3 +32,7 @@ To remove everything and restore normal sleep: `sudo ./uninstall.sh`
 - When the lid closes, the service turns the display off, which locks the Mac if it's set to require a password immediately. It skips this when an external display is connected.
 
 Log: `/var/log/dexamfetamine.log`. Tests: `./test.sh` simulates each rule without changing any settings.
+
+## Licence
+
+[MIT](LICENSE)
