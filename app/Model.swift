@@ -135,7 +135,7 @@ final class Model: ObservableObject {
             try settings.text.write(toFile: settingsPath, atomically: false, encoding: .utf8)
             message = nil
         } catch {
-            message = "Couldn't save settings. Run install.sh again."
+            message = "Couldn't save settings. Install Dexamfetamine again."
         }
     }
 
@@ -213,7 +213,7 @@ final class Model: ObservableObject {
             refresh()
             sendTest()
         } catch {
-            message = "Couldn't save the webhook. Run install.sh again."
+            message = "Couldn't save the webhook. Install Dexamfetamine again."
         }
         return true
     }

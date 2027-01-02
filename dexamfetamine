@@ -48,7 +48,8 @@ dexamfetamine: controls when this Mac is allowed to sleep.
 A background service keeps the Mac awake according to the settings below, so
 that work (such as coding agents controlled from a phone) can continue. The
 screen still turns off and locks as normal. The menu bar app and this command
-edit the same settings. No password or sudo is needed.
+edit the same settings. Only uninstalling needs a
+password.
 
 USAGE
   dexamfetamine status [--json]       What it's doing now, and every setting
@@ -62,6 +63,7 @@ USAGE
   dexamfetamine login [on|off]        Show or set opening the menu app at login
   dexamfetamine menu show | hide      Show or hide the menu bar icon
   dexamfetamine log [lines]           Recent activity (default 20 lines)
+  sudo dexamfetamine uninstall        Remove everything, including settings
 
 SETTINGS (default)
   enabled              on|off  (on)   Master switch
@@ -162,7 +164,7 @@ status() {
   fi
 
   if [ "$running" = false ]; then
-    echo "The background service isn't running, so settings have no effect. Run install.sh again."
+    echo "The background service isn't running, so settings have no effect. Install Dexamfetamine again."
   else
     if [ "$want" = 1 ]; then echo "Staying awake: $(explain "$reason")"
     else echo "Allowed to sleep: $(explain "$reason")"; fi
@@ -197,7 +199,7 @@ save() {
   printf 'enabled=%s\nac_awake=%s\nopen_awake=%s\nlid_awake=%s\nlid_minutes=%s\nwarn=%s\nwarn_pct=%s\nlow_sleep=%s\nsleep_pct=%s\n' \
     "$enabled" "$ac_awake" "$open_awake" "$lid_awake" "$lid_minutes" \
     "$warn" "$warn_pct" "$low_sleep" "$sleep_pct" 2>/dev/null > "$SETTINGS_FILE" ||
-    die "couldn't write $SETTINGS_FILE. Run this as the user who installed it, or run install.sh again."
+    die "couldn't write $SETTINGS_FILE. Run this as the user who installed it, or install Dexamfetamine again."
   if [ "$warn" = 1 ] && [ "$low_sleep" = 1 ] && [ "$warn_pct" -lt "$sleep_pct" ]; then
     echo "note: the Mac may be asleep before it reaches the Slack alert level." >&2
   fi
@@ -250,7 +252,7 @@ slack() {
       read -r url || [ -n "$url" ] || die "nothing was given on stdin. Nothing was changed."
       url=$(printf '%s' "$url" | tr -d '[:space:]')
       valid_webhook "$url" || die "that isn't a Slack webhook URL (https://hooks.slack.com/...). Nothing was changed."
-      printf '%s' "$url" 2>/dev/null > "$WEBHOOK_FILE" || die "couldn't save the webhook. Run install.sh again."
+      printf '%s' "$url" 2>/dev/null > "$WEBHOOK_FILE" || die "couldn't save the webhook. Install Dexamfetamine again."
       echo "Saved. Check it with: dexamfetamine slack test" ;;
     *) usage_error "slack needs status, test or set." ;;
   esac
@@ -293,6 +295,10 @@ main() {
     log)
       [[ "${1:-20}" =~ ^[0-9]+$ ]] || usage_error "log takes a number of lines."
       tail -n "${1:-20}" /var/log/dexamfetamine.log ;;
+    uninstall)
+      [ $# = 0 ] || usage_error "uninstall takes no options."
+      [ "$(id -u)" = 0 ] || die "this needs an admin password. Run: sudo dexamfetamine uninstall"
+      exec "$(dirname "$LIB")/uninstall.sh" ;;
     *) usage_error "unknown command \"$command\"." ;;
   esac
 }

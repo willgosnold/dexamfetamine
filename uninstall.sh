@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: sudo ./uninstall.sh   Removes everything and restores normal sleep.
+# Usage: sudo dexamfetamine uninstall   Removes everything and restores normal sleep.
 [ "$(id -u)" = 0 ] || { echo "Run with sudo."; exit 1; }
 launchctl bootout system/com.local.dexamfetamine 2>/dev/null
 sleep 2

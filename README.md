@@ -14,23 +14,18 @@ Every rule can be switched off or adjusted in the menu. Below 5% on battery, sle
 
 ## Install
 
-You need an Apple silicon Mac running macOS 14 or later, and an admin password.
+You need a MacBook running macOS 14 or later, and an admin password. Paste this into Terminal:
 
-1. Install Apple's Command Line Tools, if you don't have them: `xcode-select --install`
-2. Download, build and install:
+```
+curl -fL -o /tmp/Dexamfetamine.pkg https://github.com/willgosnold/dexamfetamine/releases/latest/download/Dexamfetamine.pkg &&
+  sudo installer -pkg /tmp/Dexamfetamine.pkg -target /
+```
 
-   ```
-   git clone https://github.com/willgosnold/dexamfetamine.git
-   cd dexamfetamine
-   ./build.sh && sudo ./install.sh
-   open /Applications/Dexamfetamine.app
-   ```
+Then click the pill icon in the menu bar to change the rules. It opens at login from then on. Run the same command to update. Your settings are kept.
 
-3. Click the pill icon in the menu bar to change the rules. It opens at login from then on.
+Prefer not to use Terminal? Download `Dexamfetamine.pkg` from the [latest release](https://github.com/willgosnold/dexamfetamine/releases/latest) and open it. The installer isn't signed with an Apple developer certificate, so macOS blocks it the first time. Go to System Settings → Privacy & Security, click **Open Anyway**, and open it again.
 
 To make sure closing the lid locks your Mac, go to System Settings → Lock Screen and set "Require password after screen saver begins or display is turned off" to **Immediately**.
-
-To update, run `git pull`, then `./build.sh && sudo ./install.sh`, and open the app again. Your settings are kept.
 
 ## Slack messages (optional)
 
@@ -59,7 +54,7 @@ To let agents find it on their own, add the skill in `skills/dexamfetamine`, for
 
 ## Uninstall
 
-From the project folder, run `sudo ./uninstall.sh`. This removes everything and restores normal sleep.
+Run `sudo dexamfetamine uninstall`. This removes everything and restores normal sleep.
 
 ## How it works
 
@@ -68,6 +63,12 @@ From the project folder, run `sudo ./uninstall.sh`. This removes everything and 
 - When the lid closes, the service turns the display off, which locks the Mac if it's set to require a password immediately. It skips this when an external display is connected.
 
 Log: `/var/log/dexamfetamine.log`. Tests: `./test.sh` (the rules) and `./test-cli.sh` (the command line tool) don't change any real settings.
+
+## Build it yourself
+
+This needs Apple's Command Line Tools (`xcode-select --install`). `./package.sh` builds the app and `build/Dexamfetamine.pkg`, for Apple silicon and Intel. To install that copy, run `sudo installer -pkg build/Dexamfetamine.pkg -target /`.
+
+To release a new version, raise `CFBundleShortVersionString` and `CFBundleVersion` in `app/Info.plist`, run `./package.sh`, and attach the package to a GitHub release without renaming it.
 
 ## Licence
 
